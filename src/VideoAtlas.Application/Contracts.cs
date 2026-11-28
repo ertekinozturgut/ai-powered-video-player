@@ -10,7 +10,7 @@ public sealed record VideoDetail(VideoSummary Video, IReadOnlyList<TranscriptSeg
     bool SpeakerDiarization = false, int? ExpectedSpeakerCount = null, IReadOnlyList<SpeakerView>? Speakers = null,
     bool SpeakerDiarizationAvailable = false, IReadOnlyList<int>? AiSuggestedSegmentIds = null);
 public sealed record SpeakerView(string Id, string Name);
-public sealed record Citation(int SegmentId, double Start, double End, string Text);
+public sealed record Citation(int SegmentId, double Start, double End, string Text, string Source = "transcript", Guid? SceneId = null);
 public sealed record ChatTurn(string Role, string Content);
 public sealed record ChatRequest(string Question, IReadOnlyList<ChatTurn>? History = null, string Action = "question", double? Start = null, double? End = null);
 public sealed record GroundedClaim(string Text, IReadOnlyList<Citation> Citations);
@@ -56,6 +56,7 @@ public interface IVideoIntelligence
     Task<TopicResult> CategorizeAsync(IReadOnlyList<TranscriptSegment> segments, VideoContext context, CancellationToken ct) => CategorizeAsync(segments, ct);
     Task<AiAnswer> AnswerAsync(IReadOnlyList<TranscriptSegment> evidence, ChatRequest request, CancellationToken ct);
     Task<AiAnswer> AnswerAsync(IReadOnlyList<TranscriptSegment> evidence, ChatRequest request, VideoContext context, CancellationToken ct) => AnswerAsync(evidence, request, ct);
+    Task<IReadOnlyList<TranscriptSegment>> SceneEvidenceAsync(Guid videoId, CancellationToken ct) => Task.FromResult<IReadOnlyList<TranscriptSegment>>([]);
     Task<IReadOnlyList<TranscriptSegment>> EvidenceAsync(Video video, ChatRequest request, CancellationToken ct) =>
         Task.FromResult(TranscriptSearch.Context(video.Segments, request.Question));
 }

@@ -25,6 +25,7 @@ public sealed class ProviderSelectionEntity
     public string? Chat { get; set; }
     public string? Embedding { get; set; }
     public string? SecondarySpeech { get; set; }
+    public string? Vision { get; set; }
     public int Version { get; set; }
     public DateTimeOffset UpdatedAt { get; set; }
     public string UpdatedBy { get; set; } = "system";
@@ -88,6 +89,7 @@ public sealed class ProviderSettingsStore(AppDbContext db, IDataProtectionProvid
             Profile("chat-foundry", "Azure AI Foundry / OpenAI v1", ProviderCapability.Chat, "azure-foundry", "", "deployment-name"),
             Profile("chat-n8n", "n8n LLM akışı", ProviderCapability.Chat, "n8n", "", "chat-workflow-v1"),
             Profile("chat-ollama", "Yerel Ollama LLM", ProviderCapability.Chat, "ollama", "http://127.0.0.1:11434/", "qwen2.5:14b-instruct"),
+            Profile("vision-qwen3-vl", "Yerel Qwen3-VL", ProviderCapability.Vision, "ollama", "http://127.0.0.1:11434/", "qwen3-vl:8b-instruct"),
             Profile("embedding-openrouter", "OpenRouter embeddings", ProviderCapability.Embedding, "openrouter", "https://openrouter.ai/api/v1/", "openai/text-embedding-3-small"),
             Profile("embedding-openai", "OpenAI embeddings", ProviderCapability.Embedding, "openai", "https://api.openai.com/v1/", legacy.EmbeddingModel),
             Profile("embedding-foundry", "Azure AI Foundry embeddings", ProviderCapability.Embedding, "azure-foundry", "", "embedding-deployment"),
@@ -97,11 +99,16 @@ public sealed class ProviderSettingsStore(AppDbContext db, IDataProtectionProvid
         // Environment/proxy bindings must remain runtime references, not copied into the database.
         var existing = await db.ProviderProfiles.Select(p => p.Id).ToListAsync(ct);
         db.ProviderProfiles.AddRange(profiles.Where(p => !existing.Contains(p.Id, StringComparer.Ordinal)));
-        if (await db.ProviderSelections.AnyAsync(ct)) { await db.SaveChangesAsync(ct); return; }
+        var savedSelection = await db.ProviderSelections.SingleOrDefaultAsync(ct);
+        if (savedSelection is not null)
+        {
+            await db.SaveChangesAsync(ct); return;
+        }
         var enabled = !string.IsNullOrWhiteSpace(legacy.ApiKey);
         db.ProviderSelections.Add(new() { Speech = !string.IsNullOrWhiteSpace(credentials.Value.ElevenLabs) ? "speech-elevenlabs" : enabled ? "speech-openai" : null,
             Chat = !string.IsNullOrWhiteSpace(credentials.Value.OpenRouter) ? "chat-openrouter" : enabled ? "chat-openai" : null,
-            Embedding = !string.IsNullOrWhiteSpace(credentials.Value.OpenRouter) ? "embedding-openrouter" : enabled ? "embedding-openai" : null, UpdatedAt = clock.GetUtcNow() });
+            Embedding = !string.IsNullOrWhiteSpace(credentials.Value.OpenRouter) ? "embedding-openrouter" : enabled ? "embedding-openai" : null,
+            UpdatedAt = clock.GetUtcNow() });
         await db.SaveChangesAsync(ct);
     }
     private static ProviderProfileEntity Profile(string id, string name, ProviderCapability capability, string kind, string endpoint, string model, int dimensions = 512) =>
@@ -113,7 +120,7 @@ public sealed class ProviderSettingsStore(AppDbContext db, IDataProtectionProvid
         return new(profiles.Select(p => new ProviderProfileView(p.Id, p.Name, p.Capability, p.Kind, p.Endpoint, p.Model,
             p.Dimensions, p.ProtectedSecret is not null || EnvironmentSecret(p).Length > 0, p.Version,
             p.ProtectedSecret is null && EnvironmentSecret(p).Length > 0)).ToArray(),
-            new(selection.Speech, selection.Chat, selection.Embedding, selection.Version, selection.UpdatedAt, selection.UpdatedBy, selection.SecondarySpeech), security.Value.AllowedHosts);
+            new(selection.Speech, selection.Chat, selection.Embedding, selection.Version, selection.UpdatedAt, selection.UpdatedBy, selection.SecondarySpeech, selection.Vision), security.Value.AllowedHosts);
     }
     public async Task SaveAsync(SaveProviderCommand command, string actor, CancellationToken ct)
     {
@@ -133,7 +140,7 @@ public sealed class ProviderSettingsStore(AppDbContext db, IDataProtectionProvid
             string.IsNullOrWhiteSpace(command.NewSecret) && !command.RemoveSecret)
             throw new AppException(400, "provider_host_change", "Host değişikliğinde yeni sağlayıcının anahtarını yeniden girin.");
         var selection = await db.ProviderSelections.SingleAsync(ct);
-        if (command.RemoveSecret && new[] { selection.Speech, selection.Chat, selection.Embedding, selection.SecondarySpeech }.Contains(p.Id))
+        if (command.RemoveSecret && new[] { selection.Speech, selection.Chat, selection.Embedding, selection.SecondarySpeech, selection.Vision }.Contains(p.Id))
             throw new AppException(409, "provider_active", "Anahtarı kaldırmadan önce bu sağlayıcıyı devre dışı bırakın.");
         p.Endpoint = endpoint; p.Model = command.Model.Trim(); p.Dimensions = command.Dimensions;
         if (command.RemoveSecret) p.ProtectedSecret = null;
@@ -150,7 +157,7 @@ public sealed class ProviderSettingsStore(AppDbContext db, IDataProtectionProvid
         if (selection.Version != command.Version) throw Conflict();
         if (!string.IsNullOrEmpty(command.SecondarySpeech) && command.SecondarySpeech == command.Speech)
             throw new AppException(400, "secondary_provider", "Karşılaştırma için ana STT'den farklı bir profil seçin.");
-        foreach (var (id, capability) in new[] { (command.Speech, ProviderCapability.Speech), (command.Chat, ProviderCapability.Chat), (command.Embedding, ProviderCapability.Embedding), (command.SecondarySpeech, ProviderCapability.Speech) })
+        foreach (var (id, capability) in new[] { (command.Speech, ProviderCapability.Speech), (command.Chat, ProviderCapability.Chat), (command.Embedding, ProviderCapability.Embedding), (command.SecondarySpeech, ProviderCapability.Speech), (command.Vision, ProviderCapability.Vision) })
         {
             if (string.IsNullOrEmpty(id)) continue;
             var profile = await db.ProviderProfiles.AsNoTracking().SingleOrDefaultAsync(p => p.Id == id && p.Capability == capability, ct)
@@ -159,6 +166,7 @@ public sealed class ProviderSettingsStore(AppDbContext db, IDataProtectionProvid
         }
         selection.Speech = NullIfEmpty(command.Speech); selection.Chat = NullIfEmpty(command.Chat); selection.Embedding = NullIfEmpty(command.Embedding);
         selection.SecondarySpeech = NullIfEmpty(command.SecondarySpeech);
+        selection.Vision = NullIfEmpty(command.Vision);
         selection.Version++; selection.UpdatedAt = clock.GetUtcNow(); selection.UpdatedBy = actor;
         await SaveChangesAsync(ct);
         await transaction.CommitAsync(ct);
@@ -193,7 +201,7 @@ public sealed class ProviderSettingsStore(AppDbContext db, IDataProtectionProvid
         // One database snapshot across all three routes; no mixed model during a job.
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
         var selection = await db.ProviderSelections.AsNoTracking().SingleAsync(ct);
-        var routes = new[] { (selection.Speech, ProviderCapability.Speech), (selection.Chat, ProviderCapability.Chat), (selection.Embedding, ProviderCapability.Embedding), (selection.SecondarySpeech, ProviderCapability.SecondarySpeech) };
+        var routes = new[] { (selection.Speech, ProviderCapability.Speech), (selection.Chat, ProviderCapability.Chat), (selection.Embedding, ProviderCapability.Embedding), (selection.SecondarySpeech, ProviderCapability.SecondarySpeech), (selection.Vision, ProviderCapability.Vision) };
         var ids = routes.Select(r => r.Item1).ToArray();
         var profiles = await db.ProviderProfiles.AsNoTracking().Where(p => ids.Contains(p.Id)).ToListAsync(ct);
         var result = routes.Where(r => r.Item1 is not null && profiles.Any(p => p.Id == r.Item1))
@@ -204,7 +212,7 @@ public sealed class ProviderSettingsStore(AppDbContext db, IDataProtectionProvid
 }
 
 public sealed class AiProviderFactory(ProviderSettingsStore store, IEnumerable<ISpeechToTextAdapter> speech,
-    IEnumerable<ILlmAdapter> chat, IEnumerable<IEmbeddingAdapter> embedding) : IAiProviderFactory
+    IEnumerable<ILlmAdapter> chat, IEnumerable<IEmbeddingAdapter> embedding, IEnumerable<IVisionAnalysisAdapter> vision) : IAiProviderFactory
 {
     private Task<IReadOnlyDictionary<ProviderCapability, ProviderProfileEntity>>? snapshot;
     private async Task<ProviderBinding<T>?> ResolveAsync<T>(ProviderCapability capability, IEnumerable<T> adapters, Func<T, string> kind, CancellationToken ct)
@@ -222,4 +230,5 @@ public sealed class AiProviderFactory(ProviderSettingsStore store, IEnumerable<I
     public Task<ProviderBinding<ISpeechToTextAdapter>?> SecondarySpeechAsync(CancellationToken ct) => ResolveAsync(ProviderCapability.SecondarySpeech, speech, a => a.Kind, ct);
     public Task<ProviderBinding<ILlmAdapter>?> ChatAsync(CancellationToken ct) => ResolveAsync(ProviderCapability.Chat, chat, a => a.Kind, ct);
     public Task<ProviderBinding<IEmbeddingAdapter>?> EmbeddingAsync(CancellationToken ct) => ResolveAsync(ProviderCapability.Embedding, embedding, a => a.Kind, ct);
+    public Task<ProviderBinding<IVisionAnalysisAdapter>?> VisionAsync(CancellationToken ct) => ResolveAsync(ProviderCapability.Vision, vision, a => a.Kind, ct);
 }

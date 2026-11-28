@@ -2,18 +2,18 @@ using VideoAtlas.Domain;
 
 namespace VideoAtlas.Application;
 
-public enum ProviderCapability { Speech, Chat, Embedding, SecondarySpeech }
+public enum ProviderCapability { Speech, Chat, Embedding, SecondarySpeech, Vision }
 
 // These DTOs deliberately never carry a stored/decrypted credential to a view.
 public sealed record ProviderProfileView(string Id, string Name, ProviderCapability Capability,
     string Kind, string Endpoint, string Model, int Dimensions, bool HasSecret, int Version, bool UsesEnvironmentSecret = false);
 public sealed record ProviderSelectionView(string? Speech, string? Chat, string? Embedding, int Version,
-    DateTimeOffset UpdatedAt, string UpdatedBy, string? SecondarySpeech = null);
+    DateTimeOffset UpdatedAt, string UpdatedBy, string? SecondarySpeech = null, string? Vision = null);
 public sealed record ProviderAdminView(IReadOnlyList<ProviderProfileView> Profiles, ProviderSelectionView Selection,
     IReadOnlyList<string> AllowedHosts);
 public sealed record SaveProviderCommand(string Id, string Endpoint, string Model, int Dimensions,
     [property: SensitiveData] string? NewSecret, bool RemoveSecret, int Version);
-public sealed record SelectProvidersCommand(string? Speech, string? Chat, string? Embedding, int Version, string? SecondarySpeech = null);
+public sealed record SelectProvidersCommand(string? Speech, string? Chat, string? Embedding, int Version, string? SecondarySpeech = null, string? Vision = null);
 public interface IProviderAdministration
 {
     Task<ProviderAdminView> ReadAsync(CancellationToken ct);
@@ -54,6 +54,11 @@ public interface IEmbeddingAdapter
     string Kind { get; }
     Task<float[][]> EmbedAsync(ProviderConnection connection, string[] texts, CancellationToken ct);
 }
+public interface IVisionAnalysisAdapter
+{
+    string Kind { get; }
+    Task<string> DescribeFrameAsync(ProviderConnection connection, string imagePath, string prompt, CancellationToken ct);
+}
 public sealed record ProviderBinding<T>(ProviderConnection Connection, T Adapter);
 public interface IAiProviderFactory
 {
@@ -61,4 +66,5 @@ public interface IAiProviderFactory
     Task<ProviderBinding<ISpeechToTextAdapter>?> SecondarySpeechAsync(CancellationToken ct) => Task.FromResult<ProviderBinding<ISpeechToTextAdapter>?>(null);
     Task<ProviderBinding<ILlmAdapter>?> ChatAsync(CancellationToken ct);
     Task<ProviderBinding<IEmbeddingAdapter>?> EmbeddingAsync(CancellationToken ct);
+    Task<ProviderBinding<IVisionAnalysisAdapter>?> VisionAsync(CancellationToken ct) => Task.FromResult<ProviderBinding<IVisionAnalysisAdapter>?>(null);
 }

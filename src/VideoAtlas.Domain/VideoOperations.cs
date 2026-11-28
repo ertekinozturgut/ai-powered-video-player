@@ -26,7 +26,14 @@ public sealed partial class Video
     [SensitiveData] public List<string> ShareViewers { get; private set; } = [];
     public SharePresentation Presentation => new(ShareTheme, ShareStartAt, ShareTranscript, ShareChapters, ShareChat);
 
-    public void StartAttempt() { ProcessingAttempts++; ResetProcessingSteps(); Begin(); }
+    public void StartAttempt()
+    {
+        ProcessingAttempts++;
+        var resumeTopics = Segments.Count > 0 && ProcessingSteps.Any(s => s.Key == "visual-index" && s.State == "done")
+            && ProcessingSteps.Any(s => s.Key == "topics" && s.State is "failed" or "running");
+        ProcessingSteps = resumeTopics ? ProcessingSteps.Where(s => s.State == "done").ToList() : [];
+        Begin();
+    }
     public void ResetProcessingSteps() { ProcessingSteps = []; }
     public void Step(string key, string label, string state, DateTimeOffset now, string? error = null)
     {

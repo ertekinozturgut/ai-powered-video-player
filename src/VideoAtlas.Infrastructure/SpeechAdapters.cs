@@ -15,7 +15,11 @@ public sealed class LocalWhisperSpeechAdapter(ILogger<LocalWhisperSpeechAdapter>
     public Task<IReadOnlyList<TranscriptSegment>> TranscribeAsync(ProviderConnection connection, string audioPath, double offset, CancellationToken ct) =>
         TranscribeAsync(connection, audioPath, offset, VideoContext.Empty, ct);
 
-    public async Task<IReadOnlyList<TranscriptSegment>> TranscribeAsync(ProviderConnection connection, string audioPath, double offset, VideoContext context, CancellationToken ct)
+    public Task<IReadOnlyList<TranscriptSegment>> TranscribeAsync(ProviderConnection connection, string audioPath, double offset, VideoContext context, CancellationToken ct) =>
+        TranscribeAlignedAsync(connection, audioPath, offset, context, [], ct);
+
+    internal async Task<IReadOnlyList<TranscriptSegment>> TranscribeAlignedAsync(ProviderConnection connection,
+        string audioPath, double offset, VideoContext context, double[] sceneCuts, CancellationToken ct)
     {
         if (!File.Exists(audioPath)) throw new AppException(409, "media_missing", "Transkripsiyon için ses dosyası bulunamadı.");
         var outputDirectory = Path.Combine(Path.GetTempPath(), "videoatlas-whisper", Guid.NewGuid().ToString("N"));
@@ -24,7 +28,7 @@ public sealed class LocalWhisperSpeechAdapter(ILogger<LocalWhisperSpeechAdapter>
         {
             var start = new ProcessStartInfo
             {
-                FileName = ResolveExecutable(),
+                FileName = ResolvePythonExecutable(),
                 WorkingDirectory = outputDirectory,
                 UseShellExecute = false,
                 RedirectStandardOutput = true,
@@ -32,24 +36,17 @@ public sealed class LocalWhisperSpeechAdapter(ILogger<LocalWhisperSpeechAdapter>
                 CreateNoWindow = true
             };
             start.Environment["PYTHONIOENCODING"] = "utf-8";
+            start.ArgumentList.Add(Path.Combine(AppContext.BaseDirectory, "local_speech_windows.py"));
             start.ArgumentList.Add(audioPath);
-            start.ArgumentList.Add("--model");
+            start.ArgumentList.Add(ResolveExecutable());
             start.ArgumentList.Add(ValidModel(connection.Model));
-            start.ArgumentList.Add("--output_dir");
-            start.ArgumentList.Add(outputDirectory);
-            start.ArgumentList.Add("--output_format");
-            start.ArgumentList.Add("srt");
-            start.ArgumentList.Add("--verbose");
-            start.ArgumentList.Add("False");
-            if (context.Language is "tr" or "en")
-            {
-                start.ArgumentList.Add("--language");
-                start.ArgumentList.Add(context.Language);
-            }
+            start.ArgumentList.Add(context.Language is "tr" or "en" ? context.Language : "auto");
+            start.ArgumentList.Add(JsonSerializer.Serialize(sceneCuts));
 
             using var process = Process.Start(start) ?? throw new AiException("ai_unavailable");
             var output = process.StandardOutput.ReadToEndAsync(ct);
             var error = process.StandardError.ReadToEndAsync(ct);
+            using var stop = ct.Register(() => { try { if (!process.HasExited) process.Kill(true); } catch (InvalidOperationException) { } });
             await process.WaitForExitAsync(ct);
             await Task.WhenAll(output, error);
             if (process.ExitCode != 0)
@@ -57,12 +54,11 @@ public sealed class LocalWhisperSpeechAdapter(ILogger<LocalWhisperSpeechAdapter>
                 logger.LogWarning("Local Whisper exited with code {ExitCode}.", process.ExitCode);
                 throw new AiException("ai_unavailable");
             }
-            var srt = Directory.EnumerateFiles(outputDirectory, "*.srt", SearchOption.TopDirectoryOnly).SingleOrDefault();
-            if (srt is null) throw new AiException("ai_invalid_response");
-            // Pipeline windows are short; keep a generous parser bound so valid relative SRT timestamps survive.
-            IReadOnlyList<TranscriptSegment> segments = Subtitles.Parse(await File.ReadAllTextAsync(srt, ct), context.DiarizationEnabled ? 7200 : 3600)
-                .Select((segment, index) => new TranscriptSegment(index, segment.Start + offset, segment.End + offset, segment.Text))
-                .ToArray();
+            var json = await File.ReadAllTextAsync(Path.Combine(outputDirectory, "speech.json"), ct);
+            var windows = JsonSerializer.Deserialize<SpeechLine[]>(json) ?? throw new AiException("ai_invalid_response");
+            if (windows.Length == 0) return [];
+            IReadOnlyList<TranscriptSegment> segments = windows.Select((s, i) =>
+                new TranscriptSegment(i, offset + s.Start, offset + s.End, s.Text)).ToArray();
             if (context.DiarizationEnabled)
                 segments = await DiarizeAsync(audioPath, offset, segments, context.SpeakerCount, outputDirectory, ct);
             return ProviderResponse.ValidateSegments(segments, offset, context.DiarizationEnabled ? 7200 : 480);
@@ -82,6 +78,8 @@ public sealed class LocalWhisperSpeechAdapter(ILogger<LocalWhisperSpeechAdapter>
             catch (UnauthorizedAccessException) { }
         }
     }
+
+    private sealed record SpeechLine(double Start, double End, string Text);
 
     private static string ResolveExecutable()
     {

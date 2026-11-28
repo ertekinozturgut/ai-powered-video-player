@@ -7,21 +7,27 @@ using VideoAtlas.Domain;
 namespace VideoAtlas.Infrastructure;
 
 public sealed class VideoPipeline(AppDbContext db, MediaProcessor media, VideoIntelligence ai, IAiProviderFactory providers,
-    ITranscriptReviewer reviewer, TranscriptIndex index, IAiUsageContext usage, TimeProvider clock)
+    ITranscriptReviewer reviewer, TranscriptIndex index, MultimodalRagIndex multimodalIndex, IAiUsageContext usage, TimeProvider clock)
 {
     public static string SpeechFingerprint(ProviderConnection connection, VideoContext context) =>
         Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(string.Join('|', connection.Kind, connection.Endpoint,
             connection.Model, JsonSerializer.Serialize(context.Terms), context.DiarizationEnabled, context.SpeakerCount,
-            "speech-windows-v6-temporal-acoustic-diarization"))));
+            connection.Kind == "local-whisper" ? "speech-windows-v8-aligned-vad" : "speech-windows-v6-temporal-acoustic-diarization"))));
 
     public async Task RunAsync(Video video, CancellationToken ct)
     {
         usage.SetVideo(video);
+        if (video.Segments.Count > 0 && video.ProcessingSteps.Any(s => s.Key == "visual-index" && s.State == "done"))
+        {
+            await CompleteAnalysisAsync(video, ct);
+            return;
+        }
         await StageAsync(video, "media", "Medya ve ses hazırlanıyor", 5, async () =>
         {
             var prepared = await media.PrepareAsync(video.Id, ct);
             video.SetMedia(prepared.Duration, prepared.HasVideo);
         }, ct);
+        IReadOnlyList<(int Number, double Start, double End)>? scenes = null;
         if (video.Segments.Count == 0)
         {
             var route = await providers.SpeechAsync(ct);
@@ -33,6 +39,8 @@ public sealed class VideoPipeline(AppDbContext db, MediaProcessor media, VideoIn
                 throw new AppException(409, "stt_checkpoint_mismatch", "Tamamlanan ses parçaları farklı STT/model/sözlüğe ait. Eski ayara dönün veya ses kontrol noktalarını açıkça sıfırlayın.");
             await StageAsync(video, "speech", "Konuşmayı metne çevirme", 15, async () =>
             {
+                if (route.Adapter is LocalWhisperSpeechAdapter && video.MediaKind == "video" && await providers.VisionAsync(ct) is not null)
+                    scenes = await multimodalIndex.DetectAsync(video, ct);
                 var windows = video.Context.DiarizationEnabled
                     ? new[] { new SilenceInterval(0, video.Duration) }
                     : await media.TranscriptionWindowsAsync(video.Id, video.Duration, ct);
@@ -42,12 +50,17 @@ public sealed class VideoPipeline(AppDbContext db, MediaProcessor media, VideoIn
                     var offset = window.Start;
                     if (video.TranscriptChunks.Any(c => c.Offset == offset)) continue;
                     var end = window.End;
-                    var audio = await media.AudioAsync(video.Id, offset, end - offset, video.Context.DiarizationEnabled, ct);
+                    var audio = route.Connection.Kind == "local-whisper"
+                        ? await media.AudioWindowAsync(video.Id, offset, end - offset, "speech.wav", ct, video.Context.DiarizationEnabled)
+                        : await media.AudioAsync(video.Id, offset, end - offset, video.Context.DiarizationEnabled, ct);
                     if (audio is null) { video.AwaitTranscript(); return; }
                     video.Report($"Konuşma parçası {video.TranscriptChunks.Count + 1}/{windows.Count} çözümleniyor", 15 + (int)(45 * offset / video.Duration));
                     await db.SaveChangesAsync(ct);
                     usage.SetOperation("transcription", end - offset);
-                    var chunk = await ai.TranscribeAsync(audio, offset, video.Context, ct);
+                    var chunk = route.Adapter is LocalWhisperSpeechAdapter local && scenes is not null
+                        ? await local.TranscribeAlignedAsync(route.Connection, audio, offset, video.Context,
+                            scenes.Where(s => s.Start > offset && s.Start < end).Select(s => s.Start - offset).ToArray(), ct)
+                        : await ai.TranscribeAsync(audio, offset, video.Context, ct);
                     var valid = chunk.Where(s => !string.IsNullOrWhiteSpace(s.Text) && s.Start < end)
                         .Select(s => s with { Start = Math.Max(s.Start, offset), End = Math.Min(s.End, end) }).Where(s => s.End > s.Start).ToArray();
                     video.Checkpoint(new(offset, end, fingerprint, valid));
@@ -113,11 +126,19 @@ public sealed class VideoPipeline(AppDbContext db, MediaProcessor media, VideoIn
                 }
             }
         }, ct);
+        await StageAsync(video, "visual-index", "Görsel sahneler ve birleşik RAG indeksi", 75, async () =>
+        { usage.SetOperation("multimodal-index"); await multimodalIndex.BuildAsync(video, ct, scenes); }, ct);
+        await CompleteAnalysisAsync(video, ct);
+    }
+
+    private async Task CompleteAnalysisAsync(Video video, CancellationToken ct)
+    {
+        var visualEvidence = await multimodalIndex.SceneEvidenceAsync(video.Id, ct);
         TopicResult? topics = null;
         await StageAsync(video, "topics", "Bölüm özetleri ve konu başlıkları", 80, async () =>
         {
             usage.SetOperation("topics");
-            try { topics = await ai.CategorizeAsync(video.Segments, video.Context, ct); }
+            try { topics = await ai.CategorizeAsync(video.Segments, video.Context, ct, visualEvidence); }
             catch (AiException exception) when (exception.Code == "ai_invalid_response")
             {
                 // Some gateway models return syntactically valid JSON with invented or

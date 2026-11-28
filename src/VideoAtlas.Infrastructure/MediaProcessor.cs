@@ -127,10 +127,30 @@ public sealed partial class MediaProcessor(IMediaStorage files, IOptions<Storage
         using var json = JsonDocument.Parse(raw);
         if (json.RootElement.GetProperty("streams").GetArrayLength() == 0) return null;
         var path = files.PathFor(id, filename);
+        if (filename == "speech.wav")
+        {
+            await RunAsync("ffmpeg", ["-nostdin", "-y", "-v", "error", "-ss", start.ToString(CultureInfo.InvariantCulture),
+                "-i", video, "-t", duration.ToString(CultureInfo.InvariantCulture), "-map", "0:a:0", "-vn",
+                "-af", "aresample=16000:async=1:first_pts=0", "-ac", preserveChannels ? "2" : "1",
+                "-c:a", "pcm_s16le", path], ct);
+            return path;
+        }
         await RunAsync("ffmpeg", ["-nostdin", "-y", "-v", "error", "-ss", start.ToString(CultureInfo.InvariantCulture), "-i", video,
             "-t", duration.ToString(CultureInfo.InvariantCulture), "-vn", "-af", "highpass=f=80,lowpass=f=7600,loudnorm=I=-16:TP=-1.5:LRA=11",
             "-ac", preserveChannels ? "2" : "1", "-ar", "16000", "-b:a", preserveChannels ? "96k" : "48k", "-threads", "1", path], ct);
         return path;
+    }
+
+    public async Task<string> FrameAsync(Guid id, double seconds, string filename, CancellationToken ct)
+    {
+        if (filename != Path.GetFileName(filename) || !filename.StartsWith("scene-", StringComparison.Ordinal) || !filename.EndsWith(".jpg", StringComparison.Ordinal))
+            throw new ArgumentException("Invalid frame filename", nameof(filename));
+        var output = files.PathFor(id, filename);
+        await RunAsync("ffmpeg", ["-nostdin", "-y", "-v", "error", "-ss", Math.Max(0, seconds).ToString(CultureInfo.InvariantCulture),
+            "-i", files.PathFor(id, "video.mp4"), "-frames:v", "1", "-vf", "scale=w='min(768,iw)':h='min(768,ih)':force_original_aspect_ratio=decrease",
+            "-threads", "1", "-q:v", "4", output], ct);
+        if (!File.Exists(output) || new FileInfo(output).Length is <= 0 or > 2_000_000) throw new MediaException("invalid_video");
+        return output;
     }
 
     private static async Task<string> RunAsync(string executable, IReadOnlyList<string> args, CancellationToken ct)

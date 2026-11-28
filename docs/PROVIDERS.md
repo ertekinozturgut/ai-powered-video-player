@@ -9,6 +9,7 @@
 | Ses → zaman kodlu metin | ISpeechToTextAdapter | ElevenLabs, OpenAI Whisper, Azure Speech Fast Transcription, n8n | ElevenLabs / scribe_v1 |
 | Konu analizi + kaynaklı cevap | ILlmAdapter | OpenRouter, OpenAI, Azure AI Foundry OpenAI v1, n8n | OpenRouter / openai/gpt-4.1-mini |
 | Anlamsal indeks ve soru vektörü | IEmbeddingAdapter | OpenRouter, OpenAI, Azure AI Foundry OpenAI v1, n8n | OpenRouter / openai/text-embedding-3-small / 512 boyut |
+| Görsel sahne analizi | IVisionAnalysisAdapter | Yerel Ollama VLM | Qwen3-VL 8B; loopback Ollama |
 
 Kullanıcı belirli bir OpenRouter model kimliği vermediğinden yukarıdaki değiştirilebilir varsayılanlar seçildi. Hesabın bu modellere erişimi canlı kabul testinde doğrulanmalıdır.
 
@@ -35,7 +36,7 @@ Panelde:
 1. İlgili sağlayıcının **Ayarları düzenle** bağlantısını açın.
 2. API taban adresini, modeli/deployment adını ve gerekiyorsa vektör boyutunu girin.
 3. API anahtarını kaydedin; boş bırakmak mevcut kayıtlı anahtarı korur.
-4. STT, sohbet ve embedding seçimlerini ayrı ayrı yapıp **Aktif sağlayıcıları kaydet** düğmesine basın.
+4. STT, sohbet, embedding ve görsel analiz seçimlerini ayrı ayrı yapıp **Aktif sağlayıcıları kaydet** düğmesine basın.
 5. Kısa, hassas olmayan gerçek bir konuşma örneğiyle kabul testi yapın.
 
 “Anahtar kayıtlı” yalnızca yapılandırma durumudur; başarılı canlı bağlantı iddiası değildir. Kaydetme ücretli test çağrısı göndermez. Eksik anahtarlı veya yanlış kabiliyette bir profil etkinleştirilemez. Aktif profilin anahtarını kaldırmadan önce yönlendirmeden çıkarmak gerekir. Eşzamanlı düzenlemeler sürüm kontrolüyle 409 döndürür.
@@ -62,6 +63,14 @@ Eski `Ai__ApiKey` yalnızca OpenAI uyumluluğu içindir. Yeni OpenRouter/ElevenL
 ## Uç nokta güvenliği
 
 Uygulama izinli host listesi `ProviderSecurity:AllowedHosts`. Varsayılan: api.openai.com, openrouter.ai, api.elevenlabs.io. Bulut ağ izinlerinden bağımsız ikinci bir kontroldür. Azure/n8n kullanırken işletmeci gerçek host'u listeye eklemelidir; admin paneli bu listeyi genişletemez.
+
+## Görsel sahne analizi ve birleşik RAG
+
+PySceneDetect AdaptiveDetector sahne geçişlerini zaman kodlu aralıklara böler. FFmpeg her sahneden temsilî bir kare çıkarır ve küçültür. Yerel Ollama'daki seçili VLM bu kareyi, aynı zaman aralığındaki konuşma parçalarıyla birlikte görsel olarak açıklar; kareler harici sağlayıcıya gönderilmez. Oynatıcıdaki **Görsel sahneler** sekmesi kareyi, açıklamayı ve zaman aralığını gösterir.
+
+Yeni `VideoScenes` tablosu sahne aralıklarını, kare dosyalarını ve açıklamaları tutar. `MultimodalEvidence` tablosu transkript parçalarıyla görsel açıklama/ekran yazısı kanıtlarını embedding vektörleriyle saklar. Sohbet aynı yeni RAG içinde metin ve görsel kanıt arar; alıntı simgeleri kaynağın türünü gösterir. Eski transcript vector alanı korunur. Yönetim → AI sağlayıcıları ekranında VLM ve embedding rotalarını etkinleştirin. Yerel kurulumda Ollama'da `qwen3-vl:8b-instruct` ve `nomic-embed-text:latest` olmalı; `--configure-visual-analysis` bu iki yerel rotayı seçerken mevcut STT/sohbet rotalarını korur. `--configure-ollama` yerel chat, VLM ve embedding'i seçer.
+
+PySceneDetect ve OpenCV için uygulamayla aynı Python ortamında `python -m pip install -r requirements-local-whisper.txt` çalıştırın. Docker imajı bu listeyi kurar. Kareler medya klasöründe kalır ve video silinince beraber silinir. Mevcut kayıtlar yeni akıştan geçsin diye **Yeniden analiz et** çalıştırın.
 
 - HTTPS ve varsayılan 443 portu zorunlu.
 - Kullanıcı bilgisi, query/fragment içeren taban URL ve izin verilmeyen host reddedilir.

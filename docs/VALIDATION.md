@@ -154,3 +154,20 @@ Gerçek tarayıcıdan alınan güncel görseller:
 - Gerçek DNS/TLS, seçilen sağlayıcıların güvenli anahtar bağlaması/ağ erişimi, işletmeci gizlilik bilgileri ve gerçek video ile kabul testi tamamlanmadan “tüm üretim doğrulaması bitti” sayılmaz. Adımlar `docs/OPERATIONS.md` ve `docs/PROVIDERS.md` içinde.
 
 Bulut yapılandırma taslağına `install_script`, `start_skill`, `Ai__ApiKey` için güvenli secret gereksinimi ve gerekli ağ alanları kaydedildi. Taslak kaydı ortamın yayımlandığını veya yeni görevde snapshot restore testinin yapıldığını göstermez.
+
+## Görsel sahne analizi ve birleşik RAG dalı — 27 Kasım 2026
+
+- Dal: `feature/video-scene-vlm-rag`. `main` üzerinde değişiklik yapılmadı.
+- `dotnet build src/VideoAtlas.Web/VideoAtlas.Web.csproj --no-restore`: başarılı, 0 hata/uyarı. Release `dotnet publish`: başarılı.
+- EF `has-pending-model-changes`: migration ile model eşleşiyor.
+- PySceneDetect 0.6.7.1 sentetik iki renkli klipte 0–2 ve 2–4 saniyelik iki sahneyi buldu. Yerel Ollama 0.40.18 / `qwen3-vl:8b-instruct` bir test karesini JSON görsel açıklamaya çevirdi; `ollama ps` bu çağrıda modeli %100 GPU kullanımında gösterdi.
+- Oynatıcı JS sözdizimi, yeni Python betiği derleme ve `git diff --check` kontrolleri geçti. İki hedefli mevcut test (özet/aralık kanıtı ve kontrollü medya iş hattı) geçti.
+- Tam .NET paketi: **105 geçti, 4 başarısız**. Görsel özelliklerden bağımsız mevcut başarısızlıklar: `FailedSecondAudioChunkResumesWithoutPayingForFirstAgain` parça çağrı sayısı (2 bekleniyor, 11 gerçekleşiyor), iki paylaşım/transkript testinde beklenen BadRequest yerine Conflict, ve SRT iş akışında beklenen Ready yerine Queued. Yeni özellik için gerçek bir kullanıcı videosuyla uçtan uca VLM + embedding + sohbet kabul testi henüz yapılmadı.
+- Kare dosyaları videonun yerel depolama klasörüne, sahne açıklamaları ve metin/görsel embedding kayıtları yeni tablolara yazılır. Vektörler resim piksellerinden değil, yerel VLM'nin görsel açıklaması/ekran yazısı ve transkript metninden üretilir; kare dosyası ilgili görsel kanıt satırına bağlanır.
+
+## Sohbet referansları ve sahne konuşmaları
+
+- Zaman aralığı birleştirme testleri (Node): 3/3 geçti. Kontrollü tarayıcı yanıtında 0–10 ve 11–20 tek bağlantıda gösterildi, 30–37 ayrı kaldı. Ses ve görsel bağlantıları ilgili sekmede açıldı.
+- Gerçek video sahnelerindeki 116 konuşma bağlantısı, sahne ve konuşmacı sınırları korunarak 28 zaman aralığına dönüştü.
+- Release publish başarılı. Tam .NET test grubunda 119 test geçti. Paylaşım/saklama, SRT yükleme ve transkript düzeltme web testlerindeki mevcut 3 hata devam ediyor. İlişkili kareyi bulma ve slayttan alıntıyı ayrı kaynak olarak ekleme testleri geçti.
+- Açık SDLC videosunda gerçek AI özeti bir görsel kaynak döndürdü. Tarayıcıda 05:25–05:56 bağlantısı doğru sahne kartını odakladı ve oynatıcı 325,79 saniyeye gitti.

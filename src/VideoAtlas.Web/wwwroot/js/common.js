@@ -26,7 +26,8 @@ export async function api(url, options = {}) {
   if (!response.ok) {
     const problem = await response.json().catch(() => ({}));
     const fallback = {401: 'Oturumunuz sona erdi. Yeniden giriş yapın.', 404: 'Video bulunamadı veya paylaşımın süresi doldu.', 429: 'İstek sınırına ulaşıldı. Biraz bekleyip tekrar deneyin.', 413: 'Dosya yükleme sınırını aşıyor.'};
-    throw new Error(problem.title ?? fallback[response.status] ?? 'İşlem tamamlanamadı. Tekrar deneyin.');
+    const aiError = problem.code === 'ai_invalid_response' ? 'AI yanıtı beklenen biçimde okunamadı. Tekrar deneyin.' : undefined;
+    throw new Error(aiError ?? errors[problem.code] ?? problem.title ?? fallback[response.status] ?? 'İşlem tamamlanamadı. Tekrar deneyin.');
   }
   return response.status === 204 || response.status === 202 ? null : response.json();
 }

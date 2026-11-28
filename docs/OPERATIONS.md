@@ -4,6 +4,8 @@
 
 Güncel kurulum ve anahtar yönetimi için [PROVIDERS.md](PROVIDERS.md) esas alınmalıdır. STT için ElevenLabs, LLM/embedding için OpenRouter önerilir; bu alanlar bağımsız seçilir. `ProviderCredentials__OpenRouter` ve `ProviderCredentials__ElevenLabs` güvenli bağlamalarını veya admin panelindeki şifreli kayıt yolunu kullanın. Aşağıdaki OpenAI model/anahtar açıklamaları eski uyumlu OpenAI profiline aittir; yeni kurulum için zorunlu değildir. Admin rolü `--grant-admin` / `--revoke-admin` operator komutlarıyla yönetilir.
 
+Görsel sahne işleme için uygulamanın `PYTHON_EXECUTABLE` ortamındaki Python'da `requirements-local-whisper.txt` kurulu olmalıdır; liste PySceneDetect ve OpenCV'yi içerir. Ollama'da `qwen3-vl:8b-instruct` ve `nomic-embed-text:latest` modellerini önceden edinin. `--configure-visual-analysis` yerel VLM/embedding rotalarını seçip STT/chat seçimlerini korur; `--configure-ollama` chat'i de yerel Ollama'ya alır. Admin panelinden rotaları ayrı ayrı yönetebilirsiniz. Kare dosyaları `/data/videos/<video-id>/` altında tutulur. Bu yeni akıştan mevcut kayıtları geçirmek için videoyu yeniden analiz edin.
+
 ## Dağıtım modeli
 
 İlk sürüm Linux üzerinde **tek uygulama örneği**, SQLite, FFmpeg ve kalıcı disk kullanır. En az 2 vCPU, 4 GB RAM ve başlangıç için 30 GB boş disk önerilir. Uygulama verisi `/data`, SQLite `videoatlas.db`, medya `videos/`, oturum koruma anahtarları `keys/` altındadır. Aynı data dizinini ikinci süreçle açmak kilit tarafından reddedilir. NFS veya birden fazla replica kullanmayın.

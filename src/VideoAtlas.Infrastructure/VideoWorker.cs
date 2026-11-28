@@ -65,7 +65,8 @@ public sealed class VideoWorker(IServiceScopeFactory scopes, ILogger<VideoWorker
         catch (Exception ex) when (ex is MediaException or AiException or HttpRequestException or JsonException or IOException or InvalidOperationException or KeyNotFoundException or FormatException or AppException)
         {
             var code = ex switch { MediaException m => m.Code, AiException a => a.Code, AppException a => a.Code, _ => "processing_failed" };
-            logger.LogWarning("Video processing failed: {VideoId} {ErrorCode}", video.Id, code);
+            logger.LogWarning("Video processing failed: {VideoId} {Step} {ErrorCode} {ExceptionType}",
+                video.Id, video.ProcessingSteps.LastOrDefault(s => s.State == "running")?.Key, code, ex.GetType().Name);
             if (job.IsCancellationRequested) video.Cancel(); else video.Fail(code);
             MarkInterruptedSteps(video, job.IsCancellationRequested ? "canceled" : "failed", code, clock.GetUtcNow());
             await db.SaveChangesAsync(ct);
@@ -81,6 +82,8 @@ public sealed class VideoWorker(IServiceScopeFactory scopes, ILogger<VideoWorker
             registry.Remove(video.Id);
             var audio = scope.ServiceProvider.GetRequiredService<IMediaStorage>().PathFor(video.Id, "audio.mp3");
             if (File.Exists(audio)) File.Delete(audio);
+            var pcm = scope.ServiceProvider.GetRequiredService<IMediaStorage>().PathFor(video.Id, "speech.wav");
+            if (File.Exists(pcm)) File.Delete(pcm);
         }
     }
     private static void MarkInterruptedSteps(Video video, string state, string? error, DateTimeOffset now)

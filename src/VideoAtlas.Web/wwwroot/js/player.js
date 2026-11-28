@@ -1,5 +1,6 @@
 import { $, element, api, time, toast, stateNames, errors } from './common.js';
 import { setupSharing } from './sharing.js';
+import { mergeCitationRanges } from './citation-ranges.mjs';
 import { setupReview } from './review.js';
 import { setupOperations } from './operations.js';
 const app = $('#player-app'), base = app.dataset.api, embedded = app.dataset.embedded === 'true';
@@ -12,6 +13,8 @@ const quickEdit = embedded ? null : $('#quick-edit-dialog');
 async function load(rethrow = false) {
   try {
     const next = await api(base);
+    next.scenes = next.video.status === 'Ready' && next.video.mediaKind === 'video'
+      ? await api(`${base}/scenes`).catch(() => []) : [];
     if (detail && next.transcriptVersion !== detail.transcriptVersion) {
       history = []; $('#chat-messages').replaceChildren(element('p', 'panel-empty', 'Metin sürümü değişti. Eski kaynakları kullanmamak için sohbet temizlendi.'));
     }
@@ -34,7 +37,7 @@ function render() {
   $('#video-status').className = `status-badge status-${v.status.toLowerCase()}`;
   $('#analysis-label').textContent = detail.analysisMode === 'ai' ? '✦ AI konu analizi' : detail.analysisMode === 'keywords' ? '◇ Anahtar kelime gruplama' : '';
   if (detail.indexStatus === 'stale' || detail.indexStatus === 'missing') $('#analysis-label').textContent += ' · Anlamsal indeks için yeniden analiz gerekli';
-  $('#chat-mode').textContent = detail.aiConfigured ? 'AI yanıtlarını kaynak konuşmalarla doğrulayın.' : 'Alıntı arama modu · AI bağlantısı yapılandırılmamış.';
+  $('#chat-mode').textContent = detail.aiConfigured ? 'Yanıtı doğrulamak için kaynak bağlantısını açın.' : 'Alıntı arama modu · AI bağlantısı yapılandırılmamış.';
   $('#processing-notice').hidden = !busy;
   const isSpeechTranscription = busy && v.stage?.startsWith('Konuşma parçası');
   if (busy && v.stage !== observedProcessingStage) {
@@ -89,7 +92,9 @@ function render() {
   $('#segment-count').textContent = detail.segments.length
     ? `${detail.segments.length} ${document.documentElement.lang.startsWith('en') ? 'segments' : 'konuşma'}`
     : '';
-  renderTranscript(); renderChapters();
+  $('#tab-scenes').hidden = audioOnly || !detail.scenes?.length || (embedded && presentation?.showTranscript === false);
+  if ($('#tab-scenes').hidden && !$('#scenes-panel').hidden) $('#tab-transcript').click();
+  renderTranscript(); renderChapters(); renderScenes();
 }
 function seek(seconds) {
   if (!sourceSet) return;
@@ -130,14 +135,74 @@ function renderChapters() {
   filter.value = selected;
   const list = $('#chapters-list'); list.replaceChildren();
   detail.chapters.filter(c => !filter.value || c.category === filter.value).forEach((chapter, index) => {
-    const row = element('div', 'chapter-card');
+    const row = element('div', 'chapter-card'); row.dataset.start = chapter.start;
     const number = element('span', 'chapter-number', String(index + 1).padStart(2, '0'));
     const body = element('span', 'chapter-body');
     body.append(element('span', 'chapter-category', chapter.category), element('strong', '', chapter.title), element('span', 'muted', chapter.summary), element('span', 'timestamp', `${time(chapter.start)} — ${time(chapter.end)}`));
     const seekButton = element('button', 'chapter-seek'); seekButton.type = 'button'; seekButton.title = 'Bu anda videoya git'; seekButton.append(number, body); seekButton.addEventListener('click', () => seek(chapter.start)); row.append(seekButton);
-    if (!embedded) row.append(editButton('Konu başlığını ve zamanı düzenle', () => openChapterEdit(chapter, detail.chapters.indexOf(chapter)))); list.append(row);
+    if (!embedded) row.append(editButton('Konu başlığını ve zamanı düzenle', () => openChapterEdit(chapter, detail.chapters.indexOf(chapter))));
+    const frames = (detail.scenes ?? []).filter(scene => scene.start < chapter.end && scene.end > chapter.start);
+    if (frames.length) {
+      const gallery = element('div', 'chapter-frames');
+      for (const scene of frames) {
+        const at = Math.max(chapter.start, scene.start);
+        const preview = element('button', 'chapter-frame');
+        preview.type = 'button';
+        preview.title = scene.description || time(at);
+        const image = element('img');
+        image.src = scene.frameUrl;
+        image.loading = 'lazy';
+        image.alt = scene.description || '';
+        preview.append(image, element('span', 'timestamp', time(at)));
+        preview.setAttribute('aria-label', referenceLabel('visual') + ' · ' + time(at));
+        preview.addEventListener('click', () => openReference('scenes', scene.id, at));
+        gallery.append(preview);
+      }
+      row.append(gallery);
+    }
+    list.append(row);
   });
   if (!list.children.length) list.append(element('p', 'panel-empty', 'Konu başlıkları analiz tamamlanınca burada görünür.'));
+}
+function renderScenes() {
+  const list = $('#scenes-list'); list.replaceChildren();
+  const en = document.documentElement.lang.startsWith('en');
+  const speakers = [...new Set(detail.segments.map(s => s.speaker).filter(Boolean))];
+  for (const scene of detail.scenes ?? []) {
+    const card = element('article', 'scene-card'); card.dataset.id = scene.id;
+    const image = element('img', 'scene-frame'); image.src = scene.frameUrl; image.alt = `Sahne ${scene.sceneNumber}, ${time(scene.start)} zamanındaki video karesi`; image.loading = 'lazy';
+    const body = element('div', 'scene-content');
+    const fields = element('dl', 'packet-fields');
+    function field(label, content) {
+      const value = element('dd');
+      value.append(content);
+      fields.append(element('dt', '', label), value);
+    }
+    const frameId = 'F' + String(scene.sceneNumber).padStart(2, '0');
+    const jump = element('button', 'scene-timestamp', frameId + ' · ' + time(scene.start) + '–' + time(scene.end));
+    jump.type = 'button';
+    jump.addEventListener('click', () => seek(scene.start));
+    field(en ? 'Frame' : 'Kare', jump);
+    if (scene.onScreenText) field(referenceLabel('visual'), scene.onScreenText);
+    field(en ? 'Visual' : 'Görsel', scene.description || '—');
+    const speech = element('div', 'packet-speech');
+    const excerpts = detail.segments.filter(s => s.start < scene.end && s.end > scene.start)
+      .map(s => ({...s, start:Math.max(s.start, scene.start), end:Math.min(s.end, scene.end)}));
+    for (const {start, end, target, members} of mergeCitationRanges(excerpts)) {
+      const speaker = speakers.indexOf(target.speaker);
+      const tag = speaker < 0 ? '' : 'S' + (speaker + 1) + ' · ';
+      const quote = element('button', 'packet-quote');
+      quote.type = 'button';
+      quote.append(element('span', 'timestamp', tag + time(start) + ' – ' + time(end)),
+        document.createTextNode(' “' + members.map(s => s.text).join(' ') + '”'));
+      quote.addEventListener('click', () => openReference('transcript', target.id, start));
+      speech.append(quote);
+    }
+    field(en ? 'Speech' : 'Konuşma', speech.children.length ? speech : '—');
+    body.append(fields);
+    card.append(image, body); list.append(card);
+  }
+  if (!list.children.length) list.append(element('p', 'panel-empty', 'Görsel sahneler analiz tamamlanınca burada görünür.'));
 }
 function editButton(label, action) {
   const button = element('button', 'inline-edit', 'Düzenle'); button.type = 'button'; button.title = label; button.setAttribute('aria-label', label); button.addEventListener('click', action); return button;
@@ -162,12 +227,78 @@ video.addEventListener('timeupdate', highlight);
 video.addEventListener('error', () => { toast('Video oynatılamadı. Oturumu veya paylaşım bağlantısının geçerliliğini kontrol edin.'); });
 $('#transcript-search').addEventListener('input', renderTranscript);
 $('#category-filter').addEventListener('change', renderChapters);
-for (const name of ['transcript', 'chapters']) {
+for (const name of ['transcript', 'chapters', 'scenes']) {
   const button = $(`#tab-${name}`);
   button.addEventListener('click', () => {
-    for (const other of ['transcript', 'chapters']) { const active = name === other; $(`#tab-${other}`).setAttribute('aria-selected', String(active)); $(`#tab-${other}`).tabIndex = active ? 0 : -1; $(`#tab-${other}`).classList.toggle('selected', active); $(`#${other}-panel`).hidden = !active; }
+    for (const other of ['transcript', 'chapters', 'scenes']) { const active = name === other; $(`#tab-${other}`).setAttribute('aria-selected', String(active)); $(`#tab-${other}`).tabIndex = active ? 0 : -1; $(`#tab-${other}`).classList.toggle('selected', active); $(`#${other}-panel`).hidden = !active; }
   });
-  button.addEventListener('keydown', event => { if (['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) { event.preventDefault(); const next = $(`#tab-${name === 'transcript' ? 'chapters' : 'transcript'}`); next.click(); next.focus(); } });
+  button.addEventListener('keydown', event => { if (['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) { event.preventDefault(); const tabs = ['transcript', 'chapters', 'scenes'].filter(item => !$(`#tab-${item}`).hidden); const index = tabs.indexOf(name); const target = event.key === 'Home' ? tabs[0] : event.key === 'End' ? tabs.at(-1) : tabs[(index + (event.key === 'ArrowRight' ? 1 : tabs.length - 1)) % tabs.length]; const next = $(`#tab-${target}`); next.click(); next.focus(); } });
+}
+function referenceLabel(source) {
+  const en = document.documentElement.lang.startsWith('en');
+  if (source === 'chapter') return en ? 'Chapter' : 'Bölüm';
+  if (source === 'visual') return en ? 'Visual reference' : 'Görsel referans';
+  return en ? 'Transcript' : 'Metin dökümü';
+}
+function openReference(tab, id, at) {
+  seek(at);
+  const tabButton = $('#tab-' + tab);
+  if (tabButton.hidden) return;
+  tabButton.click();
+  if (tab === 'transcript' && $('#transcript-search').value) {
+    $('#transcript-search').value = ''; renderTranscript();
+  }
+  if (tab === 'chapters' && $('#category-filter').value) {
+    $('#category-filter').value = ''; renderChapters();
+  }
+  const target = tab === 'chapters' ? $('#chapters-list [data-start="' + id + '"]') :
+    $('#' + tab + '-list [data-id="' + id + '"]');
+  if (target) {
+    target.tabIndex = -1;
+    target.focus({preventScroll: true});
+    target.scrollIntoView({block: 'nearest'});
+  }
+}
+function appendReferences(container, sources, range) {
+  const frames = new Map();
+  const speech = [];
+  const references = [];
+  for (const source of sources) {
+    const start = Math.max(source.start, range?.start ?? source.start);
+    const end = Math.min(source.end, range?.end ?? source.end);
+    if (start >= end) continue;
+    if (source.source === 'visual' || source.source === 'ocr') {
+      // The OCR and description of one frame share a destination.
+      const key = source.sceneId ?? (start + '/' + end);
+      if (!frames.has(key)) {
+        const scene = detail.scenes?.find(s => source.sceneId ? s.id === source.sceneId : s.start === source.start && s.end === source.end);
+        frames.set(key, {type:'visual', tab:'scenes', id:scene?.id, start, end, texts:[], used:false});
+      }
+      frames.get(key).texts.push(source.text);
+    } else if (source.source === 'chapter') {
+      references.push({type:'chapter', tab:'chapters', id:source.start, start, end, texts:[source.text]});
+    } else {
+      speech.push({type:'transcript', tab:'transcript', id:source.segmentId, start, end, texts:[source.text]});
+    }
+  }
+  for (const segment of speech) {
+    const overlaps = [...frames.values()].filter(frame => frame.start < segment.end && frame.end > segment.start);
+    if (!overlaps.length) references.push(segment);
+    for (const frame of overlaps) {
+      frame.used = true;
+      references.push({...frame, start:Math.max(frame.start, segment.start), end:Math.min(frame.end, segment.end),
+        texts:[...frame.texts, ...segment.texts]});
+    }
+  }
+  references.push(...[...frames.values()].filter(frame => !frame.used));
+  for (const {start, end, target, members} of mergeCitationRanges(references)) {
+    const button = element('button', 'citation');
+    button.append(element('span', '', referenceLabel(target.type)), ' ' + time(start) + ' – ' + time(end));
+    button.type = 'button';
+    button.title = [...new Set(members.flatMap(ref => ref.texts))].join('\n');
+    button.addEventListener('click', () => openReference(target.tab, target.id, start));
+    container.append(button);
+  }
 }
 function message(role, text) {
   $('#chat-welcome')?.remove();
@@ -187,10 +318,11 @@ $('#chat-form').addEventListener('submit', async event => {
   if (selectingSection) { $('#chat-error').textContent = 'Önce başlangıç ve bitiş zamanını seçip aralığı onaylayın.'; return; }
   asking = true; $('#chat-submit').disabled = true; $('#chat-error').textContent = '';
   message('user', question); $('#chat-question').value = '';
-  const loading = message('assistant', 'Konuşmalar inceleniyor…'); loading.classList.add('loading-message');
+  const loading = message('assistant', 'Kaynaklar inceleniyor…'); loading.classList.add('loading-message');
   try {
     const action = $('#chat-action').value;
-    const answer = await api(`${base}/chat`, {method: 'POST', body: JSON.stringify({question, history: history.slice(-6), action, ...(action === 'section' ? {start:Number($('#section-start').value),end:Number($('#section-end').value)} : {})})});
+    const range = action === 'section' ? {start:Number($('#section-start').value), end:Number($('#section-end').value)} : null;
+    const answer = await api(`${base}/chat`, {method: 'POST', body: JSON.stringify({question, history: history.slice(-6), action, ...range})});
     // A concurrent owner edit must not attach an old answer to new segment text.
     clearTimeout(timer); await load(true);
     if (!ready || answer.transcriptVersion !== detail.transcriptVersion) throw new Error('Yanıt hazırlanırken metin değişti veya yeniden analiz başladı. İşlem tamamlanınca soruyu yeniden gönderin.');
@@ -199,15 +331,15 @@ $('#chat-form').addEventListener('submit', async event => {
       $('p', item).remove();
       for (const claim of answer.claims) {
         const block = element('div', 'grounded-claim'); block.append(element('p', '', claim.text));
-        for (const source of claim.citations) { const button = element('button', 'citation', `▷ ${time(source.start)} – ${time(source.end)}`); button.title = source.text; button.addEventListener('click', () => seek(source.start)); block.append(button); }
+        appendReferences(block, claim.citations, range);
         item.append(block);
       }
     } else if (answer.citations.length) {
       const citations = element('div', 'citations'); citations.append(element('small', '', 'VİDEODAKİ KAYNAKLAR'));
-      for (const source of answer.citations) { const button = element('button', 'citation', `▷ ${time(source.start)} – ${time(source.end)}`); button.title = source.text; button.addEventListener('click', () => seek(source.start)); citations.append(button); }
+      appendReferences(citations, answer.citations, range);
       item.append(citations);
     }
-    item.append(element('small', 'muted', answer.mode === 'ai' ? 'AI yanıtı · Kaynaklardan doğrulayın' : 'Alıntı araması · AI üretimi değildir'));
+    item.append(element('small', 'muted', answer.mode === 'chapter-summary' ? (document.documentElement.lang.startsWith('en') ? 'From saved chapter summaries' : 'Kayıtlı bölüm özetlerinden') : answer.mode === 'ai' ? 'AI yanıtı · Kaynaklardan doğrulayın' : 'Alıntı araması · AI üretimi değildir'));
     if (answer.warning) item.append(element('p', 'quality-warning', answer.warning));
     if (action === 'section') closeSectionSelection();
     history.push({role: 'user', content: question}, {role: 'assistant', content: answer.answer.slice(0, 4000)});

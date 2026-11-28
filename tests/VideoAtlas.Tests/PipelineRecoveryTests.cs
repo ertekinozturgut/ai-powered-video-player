@@ -21,9 +21,9 @@ public sealed class PipelineRecoveryTests
     {
         var handler = new ChunkHandler(); await using var app = new CheckpointFactory(handler); using var client = app.CreateClient();
         var fixture = await app.FixtureAsync();
-        // Long duration, low frame-rate synthetic media exercises the actual 480-second boundary.
+        // Long duration, low frame-rate synthetic media exercises the 45-second transcription window.
         var longFixture = Path.Combine(Path.GetDirectoryName(fixture)!, "long.mp4");
-        await Ffmpeg("-f", "lavfi", "-i", "color=size=160x90:rate=1", "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=16000", "-t", "490", "-c:v", "libx264", "-threads", "1", "-c:a", "aac", longFixture);
+        await Ffmpeg("-f", "lavfi", "-i", "color=size=160x90:rate=1", "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=16000", "-t", "55", "-c:v", "libx264", "-threads", "1", "-c:a", "aac", longFixture);
         Guid id;
         using (var scope = app.Services.CreateScope())
         {
@@ -39,7 +39,7 @@ public sealed class PipelineRecoveryTests
             v.Requeue(); v.StartAttempt();
             await scope.ServiceProvider.GetRequiredService<VideoPipeline>().RunAsync(v, default); await db.SaveChangesAsync();
             Assert.Equal(VideoStatus.Ready, v.Status); Assert.Equal(2, v.TranscriptChunks.Count); Assert.Equal(3, handler.SpeechCalls);
-            Assert.Contains(v.Segments, s => s.Start >= 480); Assert.True(v.SilenceChecked);
+            Assert.Contains(v.Segments, s => s.Start >= 45); Assert.True(v.SilenceChecked);
         }
     }
     [Fact] public async Task QualityBatchesResumeAtSavedCursorAndSilenceIsActuallyDetected()
