@@ -589,6 +589,50 @@ namespace VideoAtlas.Infrastructure.Migrations
                     b.ToTable("ApiRequestLogs");
                 });
 
+            modelBuilder.Entity("VideoAtlas.Infrastructure.MultimodalEvidenceEntity", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Content")
+                        .IsRequired()
+                        .HasMaxLength(6000)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("EmbeddingJson")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("EmbeddingModel")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<double>("End")
+                        .HasColumnType("REAL");
+
+                    b.Property<string>("Modality")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid?>("SceneId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<double>("Start")
+                        .HasColumnType("REAL");
+
+                    b.Property<Guid>("VideoId")
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("SceneId");
+
+                    b.HasIndex("VideoId", "Modality", "Start");
+
+                    b.ToTable("MultimodalEvidence");
+                });
+
             modelBuilder.Entity("VideoAtlas.Infrastructure.ProviderProfileEntity", b =>
                 {
                     b.Property<string>("Id")
@@ -656,6 +700,9 @@ namespace VideoAtlas.Infrastructure.Migrations
                     b.Property<int>("Version")
                         .IsConcurrencyToken()
                         .HasColumnType("INTEGER");
+
+                    b.Property<string>("Vision")
+                        .HasColumnType("TEXT");
 
                     b.HasKey("Id");
 
@@ -760,6 +807,53 @@ namespace VideoAtlas.Infrastructure.Migrations
                     b.ToTable("UserLanguagePreferences");
                 });
 
+            modelBuilder.Entity("VideoAtlas.Infrastructure.VideoSceneEntity", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Description")
+                        .IsRequired()
+                        .HasMaxLength(5000)
+                        .HasColumnType("TEXT");
+
+                    b.Property<double>("End")
+                        .HasColumnType("REAL");
+
+                    b.Property<string>("ImageFileName")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<double>("KeyframeSeconds")
+                        .HasColumnType("REAL");
+
+                    b.Property<string>("OnScreenText")
+                        .IsRequired()
+                        .HasMaxLength(3000)
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("SceneNumber")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<double>("Start")
+                        .HasColumnType("REAL");
+
+                    b.Property<Guid>("VideoId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("VisionModel")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("VideoId", "SceneNumber")
+                        .IsUnique();
+
+                    b.ToTable("VideoScenes");
+                });
+
             modelBuilder.Entity("Microsoft.AspNetCore.Identity.IdentityRoleClaim<string>", b =>
                 {
                     b.HasOne("Microsoft.AspNetCore.Identity.IdentityRole", null)
@@ -826,6 +920,29 @@ namespace VideoAtlas.Infrastructure.Migrations
                         .WithMany()
                         .HasForeignKey("OwnerId")
                         .OnDelete(DeleteBehavior.SetNull);
+                });
+
+            modelBuilder.Entity("VideoAtlas.Infrastructure.MultimodalEvidenceEntity", b =>
+                {
+                    b.HasOne("VideoAtlas.Infrastructure.VideoSceneEntity", null)
+                        .WithMany()
+                        .HasForeignKey("SceneId")
+                        .OnDelete(DeleteBehavior.Cascade);
+
+                    b.HasOne("VideoAtlas.Domain.Video", null)
+                        .WithMany()
+                        .HasForeignKey("VideoId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("VideoAtlas.Infrastructure.VideoSceneEntity", b =>
+                {
+                    b.HasOne("VideoAtlas.Domain.Video", null)
+                        .WithMany()
+                        .HasForeignKey("VideoId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
                 });
 #pragma warning restore 612, 618
         }

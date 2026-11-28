@@ -5,3 +5,7 @@ librosa>=0.11
 torch>=2.6
 # webrtcvad (pulled by Resemblyzer) still imports pkg_resources.
 setuptools<81
+scenedetect[opencv]>=0.6.6,<0.7
+
+# Bundled Silero voice activity detector for local Whisper.
+faster-whisper>=1.2,<2

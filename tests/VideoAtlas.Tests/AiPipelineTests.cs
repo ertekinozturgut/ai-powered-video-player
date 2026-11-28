@@ -50,9 +50,12 @@ public sealed class AiPipelineTests
         Assert.DoesNotContain("api.openai.com", handler.Hosts);
         Assert.Equal("ready", await chatScope.ServiceProvider.GetRequiredService<TranscriptIndex>().StatusAsync(video, default));
     }
-    [Fact] public async Task RealMediaWorkerAutomaticallyTranscribesCategorizesAndIndexesWithControlledProvider()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task RealMediaWorkerAutomaticallyTranscribesCategorizesAndIndexesWithControlledProvider(bool malformedChapters)
     {
-        await using var app = new AiVideoAppFactory();
+        await using var app = new AiVideoAppFactory(malformedChapters);
         using var client = app.CreateClient();
         var fixture = await app.FixtureAsync();
         Guid id;
@@ -71,7 +74,8 @@ public sealed class AiPipelineTests
             await Task.Delay(200);
         }
         Assert.NotNull(video); Assert.Equal(VideoStatus.Ready, video.Status);
-        Assert.Equal("ai", video.AnalysisMode); Assert.Equal(3, video.Segments.Count); Assert.Equal(2, video.Chapters.Count);
+        Assert.Equal(malformedChapters ? "keywords" : "ai", video.AnalysisMode); Assert.Equal(3, video.Segments.Count); Assert.NotEmpty(video.Chapters);
+        if (!malformedChapters) Assert.Equal(2, video.Chapters.Count);
         Assert.NotEmpty(video.Vectors); Assert.Equal(512, video.Vectors[0].Values.Length);
         Assert.Equal(10, video.Duration, 1);
         using var chatScope = app.Services.CreateScope();
@@ -98,7 +102,7 @@ public sealed class AiPipelineTests
     }
 }
 
-internal sealed class AiVideoAppFactory : VideoAppFactory
+internal sealed class AiVideoAppFactory(bool malformedChapters = false) : VideoAppFactory
 {
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
@@ -106,11 +110,11 @@ internal sealed class AiVideoAppFactory : VideoAppFactory
         builder.ConfigureTestServices(services =>
         {
             services.PostConfigure<AiOptions>(o => o.ApiKey = "synthetic-test-key");
-            services.AddHttpClient("AiProviders").ConfigurePrimaryHttpMessageHandler(() => new ControlledProvider());
+            services.AddHttpClient("AiProviders").ConfigurePrimaryHttpMessageHandler(() => new ControlledProvider(malformedChapters));
         });
     }
 }
-internal sealed class ControlledProvider : HttpMessageHandler
+internal sealed class ControlledProvider(bool malformedChapters = false) : HttpMessageHandler
 {
     public System.Collections.Concurrent.ConcurrentBag<string> Hosts { get; } = [];
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
@@ -136,6 +140,7 @@ internal sealed class ControlledProvider : HttpMessageHandler
                 var inner = body.Contains("firstSegmentId", StringComparison.Ordinal)
                     ? JsonSerializer.Serialize(new { chapters = new[] { new { title = "Ürün planı", summary = "Lansman Ekim ayında", category = "Strateji", firstSegmentId = 0 }, new { title = "Bütçe", summary = "Yüz bin lira", category = "Finans", firstSegmentId = 1 } } })
                     : JsonSerializer.Serialize(new { answer = "Bütçe yüz bin lira.", segmentIds = new[] { 1 } });
+                if (malformedChapters && body.Contains("firstSegmentId", StringComparison.Ordinal)) inner = "{}";
                 response = new { choices = new[] { new { message = new { content = inner } } } };
             }
         }

@@ -74,7 +74,7 @@ builder.Services.AddRateLimiter(o =>
 var app = builder.Build();
 Directory.CreateDirectory(dataRoot);
 var accountCommand = args.Any(a => a is "--create-user" or "--reset-password" or "--grant-admin" or "--revoke-admin");
-var providerCommand = args.Contains("--configure-providers", StringComparer.Ordinal) || args.Contains("--configure-ollama", StringComparer.Ordinal) || args.Contains("--configure-local-whisper", StringComparer.Ordinal);
+var providerCommand = args.Contains("--configure-providers", StringComparer.Ordinal) || args.Contains("--configure-ollama", StringComparer.Ordinal) || args.Contains("--configure-local-whisper", StringComparer.Ordinal) || args.Contains("--configure-visual-analysis", StringComparer.Ordinal);
 var languageCommandIndex = Array.IndexOf(args, "--fill-language");
 var languageCommand = languageCommandIndex >= 0 && languageCommandIndex + 1 < args.Length;
 // SQLite worker recovery assumes exactly one application process per data volume.
@@ -87,6 +87,14 @@ using (var scope = app.Services.CreateScope())
     await scope.ServiceProvider.GetRequiredService<ProviderSettingsStore>().InitializeAsync(
         scope.ServiceProvider.GetRequiredService<IOptions<AiOptions>>().Value, CancellationToken.None);
     await scope.ServiceProvider.GetRequiredService<LocalizationStore>().EnsureAsync(CancellationToken.None);
+    if (Array.IndexOf(args, "--reindex-evidence") is var arg && arg >= 0)
+    {
+        if (arg + 1 >= args.Length || !Guid.TryParse(args[arg + 1], out var id))
+            throw new ArgumentException("Provide a video ID after --reindex-evidence.");
+        var video = await db.Videos.SingleAsync(v => v.Id == id);
+        await scope.ServiceProvider.GetRequiredService<MultimodalRagIndex>().ReindexAsync(video, CancellationToken.None);
+        return;
+    }
     if (languageCommand)
     {
         var count = await scope.ServiceProvider.GetRequiredService<LocalizationStore>().FillWithAiAsync(args[languageCommandIndex + 1], "local-admin-cli", CancellationToken.None);
@@ -95,7 +103,8 @@ using (var scope = app.Services.CreateScope())
     }
     if (providerCommand)
     {
-        await ProviderProvisioning.RunAsync(scope.ServiceProvider, args.Contains("--configure-ollama", StringComparer.Ordinal), args.Contains("--configure-local-whisper", StringComparer.Ordinal));
+        await ProviderProvisioning.RunAsync(scope.ServiceProvider, args.Contains("--configure-ollama", StringComparer.Ordinal),
+            args.Contains("--configure-local-whisper", StringComparer.Ordinal), args.Contains("--configure-visual-analysis", StringComparer.Ordinal));
         return;
     }
     if (accountCommand)

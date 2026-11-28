@@ -2,6 +2,8 @@ import { $, api, element, time, toast } from './common.js';
 
 export function setupReview(base, getDetail, refresh) {
   let state, working = false, activeSegmentId = null, operationLabel = '';
+  let playbackSelection = '', previewEnd = null;
+  const secondsField = value => String(Number((value ?? 0).toFixed(3)));
   const dialog = $('#review-dialog'), contextDialog = $('#context-dialog'), audio = $('#review-audio');
   const segment = () => state?.segments.find(s => String(s.id) === $('#review-segment').value);
   const pending = id => state.issues.filter(i => i.segmentId === id && i.status === 'pending');
@@ -58,12 +60,19 @@ export function setupReview(base, getDetail, refresh) {
       revisions.append(new Option(`Sürüm ${r.number} · ${r.reason} · ${new Date(r.createdAt).toLocaleString('tr')}`, r.number));
   }
   function showSegment() {
-    const s = segment(), list = $('#review-issues'); list.replaceChildren(); audio.pause();
+    const s = segment(), list = $('#review-issues'); list.replaceChildren();
     activeSegmentId = s?.id ?? activeSegmentId;
     const mediaUrl = `${base}/media`;
     if (audio.getAttribute('src') !== mediaUrl) { audio.src = mediaUrl; audio.load(); }
+    const selection = s ? [s.id, s.start, s.end].join('/') : '';
+    if (selection !== playbackSelection) {
+      previewEnd = null;
+      audio.pause();
+      if (s) audio.currentTime = Math.max(0, s.start - 1);
+      playbackSelection = selection;
+    }
     $('#review-text').value = s?.text ?? '';
-    $('#review-start').value = s?.start ?? 0; $('#review-end').value = s?.end ?? 0; $('#review-edit-timing').checked = false;
+    $('#review-start').value = secondsField(s?.start); $('#review-end').value = secondsField(s?.end); $('#review-edit-timing').checked = false;
     $('#review-verified').checked = false;
     const original = state.originalSegments.find(o => s && o.id === s.id && o.start === s.start && o.end === s.end);
     $('#review-original').textContent = original?.text ?? 'Bu zaman aralığıyla eşleşen ilk ham bölüm yok; ilk ham metnin tamamına sürüm menüsünden dönebilirsiniz.';
@@ -75,7 +84,7 @@ export function setupReview(base, getDetail, refresh) {
       if (issue.suggestion) {
         card.append(element('p', 'review-suggestion', issue.suggestion));
         const use = element('button', 'btn btn-outline-secondary', 'Öneriyi düzenleme alanına al'); use.type = 'button';
-        use.addEventListener('click', () => { $('#review-text').value = issue.suggestion; $('#review-verified').checked = false; if (issue.suggestedStart != null && issue.suggestedEnd != null) { $('#review-start').value = issue.suggestedStart; $('#review-end').value = issue.suggestedEnd; $('#review-edit-timing').checked = true; } $('#review-text').focus(); });
+        use.addEventListener('click', () => { $('#review-text').value = issue.suggestion; $('#review-verified').checked = false; if (issue.suggestedStart != null && issue.suggestedEnd != null) { $('#review-start').value = secondsField(issue.suggestedStart); $('#review-end').value = secondsField(issue.suggestedEnd); $('#review-edit-timing').checked = true; } $('#review-text').focus(); });
         card.append(use);
       }
       const dismiss = element('button', 'btn btn-outline-secondary', 'Uyarıyı reddet'); dismiss.type = 'button';
@@ -127,21 +136,25 @@ export function setupReview(base, getDetail, refresh) {
   });
   function playSegment(s) {
     if (!s) return;
-    const mediaUrl = `${base}/media`;
-    if (audio.getAttribute('src') !== mediaUrl) { audio.src = mediaUrl; audio.load(); }
-    const start = Math.max(0, s.start - 1), play = () => {
-      $('#video').pause(); $('#video').currentTime = s.start; audio.currentTime = start;
-      audio.play().catch(() => { $('#review-error').textContent = 'Ses başlatılamadı. Ses oynatıcısındaki başlat düğmesini kullanın.'; });
-    };
-    if (audio.readyState === HTMLMediaElement.HAVE_NOTHING) {
-      // Start the request during the user's click so browsers allow playback once metadata arrives.
-      audio.play().catch(() => { });
-      audio.addEventListener('loadedmetadata', play, {once:true});
-    } else play();
+    $('#video').pause();
+    $('#video').currentTime = s.start;
+    previewEnd = s.end + 1;
+    audio.currentTime = Math.max(0, s.start - 1);
+    audio.play().catch(error => {
+      if (error.name !== 'AbortError' && dialog.open)
+        $('#review-error').textContent = 'Ses başlatılamadı. Ses oynatıcısındaki başlat düğmesini kullanın.';
+    });
   }
   $('#review-listen').addEventListener('click', () => playSegment(segment()));
-  audio.addEventListener('timeupdate', () => { const s = segment(); if (s && audio.currentTime >= s.end + 1) audio.pause(); });
-  dialog.addEventListener('close', () => audio.pause());
+  audio.addEventListener('play', () => $('#video').pause());
+  audio.addEventListener('pause', () => { if (audio.paused) previewEnd = null; });
+  audio.addEventListener('timeupdate', () => {
+    if (previewEnd !== null && !audio.paused && !audio.seeking && audio.currentTime >= previewEnd) {
+      previewEnd = null;
+      audio.pause();
+    }
+  });
+  dialog.addEventListener('close', () => { previewEnd = null; audio.pause(); });
   $('#review-ai').addEventListener('click', () => { const s = segment(); if (s) run(`segments/${s.id}/ai`); });
   $('#review-stt').addEventListener('click', () => { const s = segment(); if (s) run(`segments/${s.id}/retranscribe`); });
   $('#review-compare').addEventListener('click', () => { const s = segment(); if (s) run(`segments/${s.id}/compare`); });
@@ -157,9 +170,6 @@ export function setupReview(base, getDetail, refresh) {
   async function inspectSegment(segmentId) {
     if (busy()) return;
     try {
-      // This is called directly from the inline AI suggestion button. Begin the selected
-      // audio while the review state is loading, so the correction always has its context.
-      playSegment(getDetail()?.segments.find(item => item.id === segmentId));
       activeSegmentId = segmentId; await readState(); $('#review-error').textContent = ''; fillSegments();
       const select = $('#review-segment'); if ([...select.options].some(option => option.value === String(segmentId))) select.value = String(segmentId);
       showSegment(); dialog.showModal(); playSegment(segment());

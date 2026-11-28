@@ -4,7 +4,7 @@ namespace VideoAtlas.Domain;
 public sealed class SensitiveDataAttribute : Attribute;
 
 public enum VideoStatus { Queued, Processing, AwaitingTranscript, Ready, Failed, Canceled }
-public sealed record TranscriptSegment(int Id, double Start, double End, [property: SensitiveData] string Text, string? Speaker = null);
+public sealed record TranscriptSegment(int Id, double Start, double End, [property: SensitiveData] string Text, string? Speaker = null, string Source = "transcript", [property: System.Text.Json.Serialization.JsonIgnore] Guid? SceneId = null);
 public sealed record Chapter(string Title, string Summary, string Category, double Start, double End);
 public sealed record TranscriptVector(int[] SegmentIds, float[] Values);
 
@@ -157,7 +157,7 @@ public sealed partial class Video
         ErrorCode = code;
         Report("İşlem tamamlanamadı; ayrıntıyı kontrol edip yeniden deneyin", 0);
     }
-    public void Requeue() { Status = VideoStatus.Queued; ErrorCode = null; CancelRequested = false; Report("İşleme sırası bekleniyor", 0); }
+    public void Requeue(bool retry = false) { if (!retry) ResetProcessingSteps(); Status = VideoStatus.Queued; ErrorCode = null; CancelRequested = false; Report("İşleme sırası bekleniyor", 0); }
     public void Share(string hash, DateTimeOffset? expiresAt, string origins)
     { ShareHash = hash; ShareExpiresAt = expiresAt; FrameOrigins = origins; }
     public void RevokeShare() { ShareHash = null; ShareExpiresAt = null; FrameOrigins = "'none'"; }

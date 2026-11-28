@@ -19,6 +19,8 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : Ident
     public DbSet<UiContentDefinitionEntity> UiContentDefinitions => Set<UiContentDefinitionEntity>();
     public DbSet<ApiCredentialEntity> ApiCredentials => Set<ApiCredentialEntity>();
     public DbSet<ApiRequestLogEntity> ApiRequestLogs => Set<ApiRequestLogEntity>();
+    public DbSet<VideoSceneEntity> VideoScenes => Set<VideoSceneEntity>();
+    public DbSet<MultimodalEvidenceEntity> MultimodalEvidence => Set<MultimodalEvidenceEntity>();
     protected override void OnModelCreating(ModelBuilder builder)
     {
         base.OnModelCreating(builder);
@@ -66,6 +68,16 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : Ident
         apiLog.Property(x => x.TraceId).HasMaxLength(100);
         apiLog.Property(x => x.ErrorCode).HasMaxLength(100);
         apiLog.Property(x => x.CreatedAt).HasConversion(v => v.ToUnixTimeMilliseconds(), v => DateTimeOffset.FromUnixTimeMilliseconds(v));
+        builder.Entity<VideoSceneEntity>().HasKey(x => x.Id);
+        builder.Entity<VideoSceneEntity>().HasIndex(x => new { x.VideoId, x.SceneNumber }).IsUnique();
+        builder.Entity<VideoSceneEntity>().HasOne<Video>().WithMany().HasForeignKey(x => x.VideoId).OnDelete(DeleteBehavior.Cascade);
+        builder.Entity<VideoSceneEntity>().Property(x => x.Description).HasMaxLength(5000);
+        builder.Entity<VideoSceneEntity>().Property(x => x.OnScreenText).HasMaxLength(3000);
+        builder.Entity<MultimodalEvidenceEntity>().HasKey(x => x.Id);
+        builder.Entity<MultimodalEvidenceEntity>().HasIndex(x => new { x.VideoId, x.Modality, x.Start });
+        builder.Entity<MultimodalEvidenceEntity>().HasOne<Video>().WithMany().HasForeignKey(x => x.VideoId).OnDelete(DeleteBehavior.Cascade);
+        builder.Entity<MultimodalEvidenceEntity>().HasOne<VideoSceneEntity>().WithMany().HasForeignKey(x => x.SceneId).OnDelete(DeleteBehavior.Cascade);
+        builder.Entity<MultimodalEvidenceEntity>().Property(x => x.Content).HasMaxLength(6000);
         var video = builder.Entity<Video>();
         video.HasKey(v => v.Id);
         video.HasIndex(v => v.OwnerId);

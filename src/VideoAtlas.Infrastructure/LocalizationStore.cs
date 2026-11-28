@@ -137,6 +137,8 @@ public sealed class LocalizationStore(AppDbContext db, IAiProviderFactory provid
         ["Hazır"] = "Ready", ["SRT bekliyor"] = "Awaiting SRT", ["İşleniyor"] = "Processing", ["İşlem başarısız"] = "Processing failed", ["İptal edildi"] = "Canceled", ["Sırada"] = "Queued",
         ["◇ Anahtar kelime gruplama"] = "◇ Keyword grouping", ["✦ AI konu analizi"] = "✦ AI topic analysis", ["↓ SRT indir"] = "↓ Download SRT", ["Paylaş ve göm"] = "Share and embed",
         ["Video ve konuşmalar"] = "Video and conversations", ["Video oynatıcı"] = "Video player", ["Ses oynatıcı"] = "Audio player", ["Konuşmaya tıklayın, o ana gidin."] = "Select a transcript line to jump to that moment.",
+        ["Yanıtı doğrulamak için kaynak bağlantısını açın."] = "Open a source link to verify the answer.", ["Kaynaklar inceleniyor…"] = "Reviewing sources…",
+        ["Görsel referans"] = "Visual reference", ["Metin dökümü"] = "Transcript",
         ["Video bilgileri"] = "Video details", ["▤ Metin dökümü"] = "▤ Transcript", ["◫ Konu başlıkları"] = "◫ Topic chapters", ["Konuşmalarda ara"] = "Search conversations", ["Konuşmalarda ara…"] = "Search conversations…",
         ["Düzenle"] = "Edit", ["Metni ve zamanı düzenle"] = "Edit text and timing", ["Konu başlığını ve zamanı düzenle"] = "Edit topic and timing", ["İnceleme gerekli"] = "Review required", ["Hata Olabilir"] = "Possible Error",
         ["AI öner"] = "AI suggestion", ["AI ile incele ve doğru alternatif öner"] = "Review with AI and suggest the correct alternative", ["AI ile düzelt"] = "Correct with AI", ["Konuşmayı genel bağlamla AI üzerinden incele ve düzeltme öner"] = "Review the conversation with AI using the full context and suggest a correction",

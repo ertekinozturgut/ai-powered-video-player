@@ -3,17 +3,31 @@ using System.Text;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
+using Microsoft.EntityFrameworkCore;
 using VideoAtlas.Application;
 using VideoAtlas.Domain;
+using VideoAtlas.Infrastructure;
 
 namespace VideoAtlas.Web;
 
 [ApiController]
-public sealed class PlaybackController(VideoAccess access, IMediaStorage files, VideoChat chat, TimeProvider clock, IVideoIntelligence intelligence) : ControllerBase
+public sealed class PlaybackController(VideoAccess access, IMediaStorage files, VideoChat chat, TimeProvider clock, IVideoIntelligence intelligence, AppDbContext db) : ControllerBase
 {
     [Authorize, HttpGet("api/videos/{id:guid}/{asset}")]
     public async Task<IActionResult> OwnedAsset(Guid id, string asset, CancellationToken ct) =>
         Asset(await access.OwnedAsync(id, User.FindFirstValue(ClaimTypes.NameIdentifier)!, ct), asset);
+    [Authorize, HttpGet("api/videos/{id:guid}/scenes")]
+    public async Task<IActionResult> OwnedScenes(Guid id, CancellationToken ct)
+    {
+        var video = await access.OwnedAsync(id, User.FindFirstValue(ClaimTypes.NameIdentifier)!, ct);
+        return Ok(await Scenes(video, ct));
+    }
+    [Authorize, HttpGet("api/videos/{id:guid}/scene/{sceneId:guid}")]
+    public async Task<IActionResult> OwnedSceneFrame(Guid id, Guid sceneId, CancellationToken ct)
+    {
+        var video = await access.OwnedAsync(id, User.FindFirstValue(ClaimTypes.NameIdentifier)!, ct);
+        return await SceneFrame(video, sceneId, ct);
+    }
     [Authorize, HttpPost("api/videos/{id:guid}/chat"), RequestSizeLimit(65536), EnableRateLimiting("chat")]
     public async Task<IActionResult> OwnedChat(Guid id, ChatRequest request, CancellationToken ct) =>
         Ok(await chat.AskAsync(await access.OwnedAsync(id, User.FindFirstValue(ClaimTypes.NameIdentifier)!, ct), request, ct));
@@ -25,6 +39,20 @@ public sealed class PlaybackController(VideoAccess access, IMediaStorage files, 
         var video = await access.SharedAsync(token, ct, User.FindFirstValue(ClaimTypes.NameIdentifier));
         return Ok(VideoMapping.Detail(video, clock.GetUtcNow()) with { IndexStatus = await intelligence.IndexStatusAsync(video, ct), AiConfigured = video.ShareChat && await intelligence.IsConfiguredAsync(ct),
             Presentation = video.Presentation, Segments = video.ShareTranscript ? video.Segments : [], Chapters = video.ShareChapters ? video.Chapters : [] });
+    }
+    [AllowAnonymous, HttpGet("api/shared/{token}/scenes")]
+    public async Task<IActionResult> SharedScenes(string token, CancellationToken ct)
+    {
+        var video = await access.SharedAsync(token, ct, User.FindFirstValue(ClaimTypes.NameIdentifier));
+        if (!video.ShareTranscript) return NotFound();
+        return Ok(await Scenes(video, ct));
+    }
+    [AllowAnonymous, HttpGet("api/shared/{token}/scene/{sceneId:guid}")]
+    public async Task<IActionResult> SharedSceneFrame(string token, Guid sceneId, CancellationToken ct)
+    {
+        var video = await access.SharedAsync(token, ct, User.FindFirstValue(ClaimTypes.NameIdentifier));
+        if (!video.ShareTranscript) return NotFound();
+        return await SceneFrame(video, sceneId, ct);
     }
     [AllowAnonymous, HttpGet("api/shared/{token}/{asset}")]
     public async Task<IActionResult> SharedAsset(string token, string asset, CancellationToken ct)
@@ -59,5 +87,20 @@ public sealed class PlaybackController(VideoAccess access, IMediaStorage files, 
         if (!video.MediaReady || asset is not ("media" or "poster")) return NotFound();
         var path = files.PathFor(video.Id, asset == "media" ? "video.mp4" : "poster.jpg");
         return System.IO.File.Exists(path) ? PhysicalFile(path, asset == "media" ? "video/mp4" : "image/jpeg", enableRangeProcessing: true) : NotFound();
+    }
+    private async Task<IReadOnlyList<VideoSceneView>> Scenes(VideoAtlas.Domain.Video video, CancellationToken ct)
+    {
+        var assetBase = Request.Path.Value?.Split("/scenes", StringSplitOptions.None)[0] ?? $"/api/videos/{video.Id}";
+        return (await db.VideoScenes.AsNoTracking().Where(s => s.VideoId == video.Id).OrderBy(s => s.SceneNumber).ToListAsync(ct))
+        .Select(s => new VideoSceneView(s.Id, s.SceneNumber, s.Start, s.End, s.KeyframeSeconds,
+            s.Description, s.OnScreenText, $"{Request.PathBase}{assetBase}/scene/{s.Id}"))
+        .ToArray();
+    }
+    private async Task<IActionResult> SceneFrame(VideoAtlas.Domain.Video video, Guid sceneId, CancellationToken ct)
+    {
+        var scene = await db.VideoScenes.AsNoTracking().SingleOrDefaultAsync(s => s.Id == sceneId && s.VideoId == video.Id, ct);
+        if (scene is null) return NotFound();
+        var path = files.PathFor(video.Id, scene.ImageFileName);
+        return System.IO.File.Exists(path) ? PhysicalFile(path, "image/jpeg") : NotFound();
     }
 }

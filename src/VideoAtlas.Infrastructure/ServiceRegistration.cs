@@ -34,6 +34,7 @@ public static class ServiceRegistration
         services.AddScoped<IAiUsageContext>(s => s.GetRequiredService<AiUsageContext>());
         services.AddSingleton<AiUsageRecorder>();
         services.AddScoped<TranscriptIndex>();
+        services.AddScoped<MultimodalRagIndex>();
         services.AddScoped<VideoIntelligence>();
         services.AddSingleton(TimeProvider.System);
         services.AddSingleton<MutationGate>();
@@ -92,6 +93,7 @@ public static class ServiceRegistration
         services.AddScoped<IEmbeddingAdapter, AzureFoundryAdapter>();
         services.AddScoped<IEmbeddingAdapter, N8nAdapter>();
         services.AddScoped<IEmbeddingAdapter, OllamaAdapter>();
+        services.AddScoped<IVisionAnalysisAdapter, OllamaAdapter>();
         services.AddScoped<IVideoIntelligence>(s => s.GetRequiredService<VideoIntelligence>());
         services.AddHostedService<VideoWorker>();
         return services;

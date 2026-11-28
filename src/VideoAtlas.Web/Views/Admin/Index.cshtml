@@ -12,7 +12,8 @@
         @foreach (var group in new[] {
             (Capability: ProviderCapability.Speech, Field: "Speech", Title: "Konuşmayı metne çevirme", Label: "STT", Icon: "◉", Description: "Video sesini zaman kodlu metne dönüştüren birincil sağlayıcı.", Selected: Model.Selection.Speech),
             (Capability: ProviderCapability.Chat, Field: "Chat", Title: "Dil modeli", Label: "LLM", Icon: "✦", Description: "Sohbet, özet, konu başlıkları ve metin kalite analizlerini üretir.", Selected: Model.Selection.Chat),
-            (Capability: ProviderCapability.Embedding, Field: "Embedding", Title: "Anlamsal indeksleme", Label: "INDEX", Icon: "⌘", Description: "Video metnini aranabilir vektör indeksine dönüştürür.", Selected: Model.Selection.Embedding) })
+            (Capability: ProviderCapability.Embedding, Field: "Embedding", Title: "Anlamsal indeksleme", Label: "INDEX", Icon: "⌘", Description: "Video metnini aranabilir vektör indeksine dönüştürür.", Selected: Model.Selection.Embedding),
+            (Capability: ProviderCapability.Vision, Field: "Vision", Title: "Görsel sahne analizi", Label: "VLM", Icon: "▧", Description: "Sahne karelerini konuşma bağlamıyla birlikte yerel görsel modele gönderir.", Selected: Model.Selection.Vision) })
         {
             <section class="provider-capability provider-panel">
                 <div class="capability-heading"><span class="capability-icon" aria-hidden="true">@group.Icon</span><div><span class="eyebrow">@group.Label</span><h2>@group.Title</h2><p class="muted">@group.Description</p></div></div>

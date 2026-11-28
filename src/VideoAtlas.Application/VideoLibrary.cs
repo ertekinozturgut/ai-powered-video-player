@@ -51,7 +51,7 @@ public sealed class VideoLibrary(IVideoStore videos, ILibraryStore library, IMed
     public async Task RetryAsync(Video video, CancellationToken ct)
     {
         VideoAccess.RequireIdle(video);
-        video.Requeue();
+        video.Requeue(retry: true);
         await videos.SaveAsync(ct);
     }
     public async Task ReanalyzeAsync(Video video, ReanalysisCommand command, CancellationToken ct)

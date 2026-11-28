@@ -17,7 +17,7 @@ public sealed class AdminController(IProviderAdministration providers) : Control
         {
             try
             {
-                await providers.SelectAsync(new(form.Speech, form.Chat, form.Embedding, form.Version, form.SecondarySpeech), User.Identity!.Name!, ct);
+                await providers.SelectAsync(new(form.Speech, form.Chat, form.Embedding, form.Version, form.SecondarySpeech, form.Vision), User.Identity!.Name!, ct);
                 TempData["ProviderMessage"] = "Aktif sağlayıcılar kaydedildi. Yeni işler/istekler yeni seçimi kullanır; devam eden iş aynı sağlayıcılarla tamamlanır.";
                 return RedirectToAction(nameof(Index));
             }
@@ -76,6 +76,7 @@ public sealed class ProviderSelectionForm
     [StringLength(80)] public string? Speech { get; set; }
     [StringLength(80)] public string? Chat { get; set; }
     [StringLength(80)] public string? Embedding { get; set; }
+    [StringLength(80)] public string? Vision { get; set; }
     [Range(0, int.MaxValue)] public int Version { get; set; }
 }
 public sealed class ProviderEditForm
